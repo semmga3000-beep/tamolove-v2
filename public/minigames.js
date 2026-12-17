@@ -2272,9 +2272,16 @@
     else if (ht === "phones") { r(px, py - 1, 10, 1, "#333"); r(px - 1, py + 2, 2, 5, "#333"); r(px + 9, py + 2, 2, 5, "#333"); r(px - 1, py + 3, 1, 3, "#6fa8ff"); r(px + 10, py + 3, 1, 3, "#6fa8ff"); }
     // очки
     const gl = look0.gl || "none";
-    if (!up && !sleeping) {
-      if (gl === "round") { r(px + 1, py + 4, 4, 3, "#222"); r(px + 2, py + 5, 2, 1, "#cfeaff"); r(px + 5, py + 4, 4, 3, "#222"); r(px + 6, py + 5, 2, 1, "#cfeaff"); r(px + 4, py + 5, 2, 1, "#222"); }
-      else if (gl === "sun") { r(px + 1, py + 4, 4, 3, "#111"); r(px + 5, py + 4, 4, 3, "#111"); r(px + 4, py + 4, 2, 1, "#111"); }
+    if (!sleeping && gl !== "none") {
+      const sun = gl === "sun", fr = sun ? "#111" : "#222", gls = sun ? "#111" : "#cfeaff";
+      if (c.facing === "left" || c.facing === "right") {
+        const L = c.facing === "left", lx = L ? px + 1 : px + 5, ax = L ? px + 5 : px + 1;
+        r(lx, py + 4, 4, 3, fr); if (!sun) r(lx + 1, py + 5, 2, 1, gls);
+        r(ax, py + 5, 4, 1, fr);
+      } else if (!up) {
+        r(px + 1, py + 4, 4, 3, fr); r(px + 5, py + 4, 4, 3, fr); r(px + 4, py + 5, 2, 1, fr);
+        if (!sun) { r(px + 2, py + 5, 2, 1, gls); r(px + 6, py + 5, 2, 1, gls); }
+      } else { r(px, py + 5, 10, 1, fr); }
     }
     ctx.globalAlpha = 1;
   };
