@@ -312,7 +312,15 @@ function makePlayer(id, role, name) {
 
 const SHOP = { plant1: 3, plant2: 3, plant3: 3, lamp1: 4, lamp2: 4, night: 5, tvs: 6, tv: 10, arm: 7, aqua: 12, shelf: 8, pouf: 4, lamp3: 4, shower: 10, w_pink: 5, w_mint: 5, w_lav: 5, w_sun: 5, w_blue: 5, f_light: 5, f_dark: 5, f_gray: 5, f_pink: 5,
   love: 9, desk: 8, bigp: 5, mirr: 6, ctree: 8, pbed: 5, piano: 14, xmas: 8, bean: 5,
-  a_cap: 5, a_beret: 5, a_cat: 6, a_crown: 10, a_bow: 5, a_santa: 6, a_phones: 8, a_round: 5, a_sun: 6 };
+  a_cap: 5, a_beret: 5, a_cat: 6, a_crown: 10, a_bow: 5, a_santa: 6, a_phones: 8, a_round: 5, a_sun: 6, garden: 12 };
+const CROPS = { carrot: { g: 8 * 60000, c: 1 }, tomato: { g: 12 * 60000, c: 1 }, pumpkin: { g: 25 * 60000, c: 2 }, berry: { g: 18 * 60000, c: 2 } };
+const RECIPES = {
+  salad: { n: "Салат 🥗", need: { carrot: 1, tomato: 1 }, tier: 2, bonus: 3 },
+  soup: { n: "Суп 🍲", need: { pumpkin: 1, carrot: 1 }, tier: 3, bonus: 4 },
+  jam: { n: "Десерт 🍰", need: { berry: 2 }, tier: 3, bonus: 5 },
+  pie: { n: "Пирог 🥧", need: { pumpkin: 1, berry: 1, tomato: 1 }, tier: 3, bonus: 7 }
+};
+const CROP_E = { carrot: "🥕", tomato: "🍅", pumpkin: "🎃", berry: "🍓" };
 
 function publicState(code) {
   const house = houses[code];
@@ -350,6 +358,8 @@ function publicState(code) {
       paint: house.paint || { wall: null, floor: null },
       hidden: house.hidden || {},
       pet: house.pet ? { kind: house.pet.kind, fed: house.pet.fed } : null,
+      garden: (house.garden || []).map((g) => (g && CROPS[g.crop] ? { crop: g.crop, left: Math.max(0, g.at + CROPS[g.crop].g - Date.now()) } : null)),
+      inv: house.inv || {},
       guests: guestList(code),
       friends: (house.friends || []).map(friendInfo).filter(Boolean),
       requests: Object.keys(house.fr_in || {}).map((c) => ({ code: c, label: houses[c] ? houseLabel(houses[c]) : "Дом" })),
@@ -403,9 +413,10 @@ function send(ws, obj) {
 
 // ---------- Уведомления в Telegram (нужен BOT_TOKEN в настройках Render) ----------
 const BOT_TOKEN = process.env.BOT_TOKEN || "";
+const APP_URL = (process.env.RENDER_EXTERNAL_URL || "https://tamolove-v2.onrender.com").replace(/\/$/, "");
 function tgSend(chatId, text) {
   if (!BOT_TOKEN) return;
-  const body = JSON.stringify({ chat_id: chatId, text, reply_markup: { inline_keyboard: [[{ text: "Открыть дом 🏠", url: "https://t.me/TamoLoveGameBot" }]] } });
+  const body = JSON.stringify({ chat_id: chatId, text, reply_markup: { inline_keyboard: [[{ text: "Открыть дом 🏠", web_app: { url: APP_URL } }]] } });
   try {
     const req = https.request({ hostname: "api.telegram.org", path: "/bot" + BOT_TOKEN + "/sendMessage", method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } }, (res) => res.resume());
     req.on("error", () => {});
@@ -465,7 +476,7 @@ app.post("/tg-webhook", express.json(), (req, res) => {
     }
     const txt = String(m.text || "");
     if (txt.startsWith("/paysupport")) tgApi("sendMessage", { chat_id: m.chat.id, text: process.env.PAY_SUPPORT_TEXT || "Если с оплатой что-то пошло не так, напиши создателю игры, и он всё исправит или вернёт звёзды." });
-    else if (txt.startsWith("/start")) tgApi("sendMessage", { chat_id: m.chat.id, text: "Привет! Это TamoLove: уютный дом для двоих ❤️", reply_markup: { inline_keyboard: [[{ text: "Открыть дом 🏠", url: "https://t.me/TamoLoveGameBot" }]] } });
+    else if (txt.startsWith("/start")) tgApi("sendMessage", { chat_id: m.chat.id, text: "Привет! Это TamoLove: уютный дом для двоих ❤️", reply_markup: { inline_keyboard: [[{ text: "Открыть дом 🏠", web_app: { url: APP_URL } }]] } });
   } catch (e) {}
 });
 if (BOT_TOKEN && process.env.RENDER_EXTERNAL_URL) {
@@ -547,6 +558,8 @@ const ACH = [
   { id: "eat100", n: "Большие гурманы: 100 порций", s: "eat", t: 100, r: 15 },
   { id: "cook10", n: "Шеф-повара: 10 блюд", s: "cook", t: 10, r: 5 },
   { id: "cook50", n: "Мастера кухни: 50 блюд", s: "cook", t: 50, r: 15 },
+  { id: "harv20", n: "Огородники: 20 урожаев", s: "harvest", t: 20, r: 6 },
+  { id: "harv100", n: "Фермеры: 100 урожаев", s: "harvest", t: 100, r: 15 },
   { id: "perf5", n: "5 шедевров на плите", s: "perfect", t: 5, r: 8 },
   { id: "clean10", n: "Чистюли: 10 уборок", s: "clean", t: 10, r: 5 },
   { id: "clean40", n: "Блестящий дом: 40 уборок", s: "clean", t: 40, r: 12 },
@@ -697,18 +710,29 @@ function doAction(house, role) {
 }
 
 // Готовка: игрок прошёл мини-игру и прислал результат (0-100)
-function doCook(house, role, score) {
+function doCook(house, role, score, recipe) {
   const p = house.players[role];
   if (role !== "caregiver") return "Готовит Ведущий 🍳";
   if (!near(p, "stove")) return "Подойди к плите";
   if (p.carrying) return "Ты уже несёшь еду. Отнеси её в миску";
   const s = Math.max(0, Math.min(100, Number(score) || 0));
-  const tier = s >= 80 ? 3 : s >= 50 ? 2 : 1;
+  let tier = s >= 80 ? 3 : s >= 50 ? 2 : 1;
+  let extra = "", bonus = 0;
+  const R = recipe ? RECIPES[String(recipe)] : null;
+  if (R) {
+    if (!house.inv) house.inv = {};
+    const lack = Object.keys(R.need).filter((k) => (house.inv[k] || 0) < R.need[k]);
+    if (lack.length) return "Не хватает: " + lack.map((k) => CROP_E[k]).join(" ") + " Собери урожай на огороде";
+    for (const k of Object.keys(R.need)) house.inv[k] -= R.need[k];
+    tier = Math.max(tier, R.tier);
+    bonus = R.bonus;
+    extra = " " + R.n;
+  }
   p.carrying = true;
   p.tier = tier;
-  house.coins += COOK_COINS[tier];
+  house.coins += COOK_COINS[tier] + bonus;
   const perf = tier === 3 ? statAdd(house, "perfect", 1) : "";
-  return COOK_TEXT[tier] + " +" + COOK_COINS[tier] + " 🪙" + qAdd(house, "cook", 1) + perf;
+  return COOK_TEXT[tier] + extra + " +" + (COOK_COINS[tier] + bonus) + " 🪙" + qAdd(house, "cook", 1) + perf;
 }
 
 // Уборка: игрок оттёр пятна (0-8)
@@ -924,6 +948,80 @@ wss.on("connection", (ws) => {
       send(ws, { type: "toast", text: hungry ? "Питомец поел и счастлив! 🍖 +6 😊" : "Питомец мурлычет 🐾 +3 😊" });
       markDirty(ws.house, false);
       broadcast(ws.house);
+      return;
+    }
+
+    if (msg.type === "plant" || msg.type === "harvest") {
+      if (!CUR || !ws.house || ws.visiting || !CUR.players[ws.role]) return;
+      if (!(CUR.owned || []).includes("garden")) { send(ws, { type: "toast", text: "Сначала купи грядки в магазине 🌱" }); return; }
+      if (!Array.isArray(CUR.garden)) CUR.garden = [null, null, null, null];
+      if (!CUR.inv) CUR.inv = {};
+      const now = Date.now();
+      const slot = Math.floor(Number(msg.slot));
+      let text;
+      if (msg.type === "plant") {
+        const cr = CROPS[String(msg.crop)];
+        if (!cr || !(slot >= 0 && slot < 4)) return;
+        if (CUR.garden[slot]) { send(ws, { type: "toast", text: "Грядка занята 🌱" }); return; }
+        if (CUR.coins < cr.c) { send(ws, { type: "toast", text: "Не хватает монет на семена 🪙" }); return; }
+        CUR.coins -= cr.c;
+        CUR.garden[slot] = { crop: String(msg.crop), at: now };
+        text = "Посажено " + CROP_E[String(msg.crop)] + " -" + cr.c + " 🪙";
+      } else {
+        let n = 0;
+        for (let i = 0; i < 4; i++) {
+          if (slot !== -1 && slot !== i) continue;
+          const g = CUR.garden[i];
+          if (g && CROPS[g.crop] && now - g.at >= CROPS[g.crop].g) {
+            CUR.inv[g.crop] = Math.min(99, (CUR.inv[g.crop] || 0) + 1);
+            CUR.garden[i] = null;
+            n++;
+          }
+        }
+        text = n ? "Собрано урожая: " + n + " 🧺" + qAdd(CUR, "harvest", n) : "Ещё не созрело 🌱";
+      }
+      send(ws, { type: "toast", text });
+      markDirty(ws.house, false);
+      broadcast(ws.house);
+      return;
+    }
+
+    if (msg.type === "gift") {
+      const th = ws.visiting && houses[ws.visiting];
+      if (!th || !CUR || !CUR.players[ws.role]) return;
+      const now = Date.now();
+      if (now - (ws.giftAt || 0) < 2500) return;
+      const day = Math.floor(now / 86400000);
+      if (!CUR.giftLog || CUR.giftLog.d !== day) CUR.giftLog = { d: day, n: 0 };
+      if (CUR.giftLog.n >= 10) { send(ws, { type: "toast", text: "На сегодня подарков хватит 🎁 Приходи завтра" }); return; }
+      const note = String(msg.text || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
+      const kind = String(msg.kind || "");
+      const me = CUR.players[ws.role];
+      let what;
+      if (kind === "coins") {
+        const a = Number(msg.amount);
+        if (![1, 3, 5].includes(a)) return;
+        if (CUR.coins < a) { send(ws, { type: "toast", text: "Не хватает монет 🪙" }); return; }
+        CUR.coins -= a; th.coins += a;
+        what = "🪙 " + a;
+      } else if (CROPS[kind]) {
+        if (!CUR.inv) CUR.inv = {};
+        if ((CUR.inv[kind] || 0) < 1) { send(ws, { type: "toast", text: "У тебя нет такого урожая" }); return; }
+        if (!th.inv) th.inv = {};
+        CUR.inv[kind] -= 1;
+        th.inv[kind] = Math.min(99, (th.inv[kind] || 0) + 1);
+        what = CROP_E[kind];
+      } else if (kind === "note" && note) {
+        what = "записку 💌";
+      } else return;
+      ws.giftAt = now;
+      CUR.giftLog.n++;
+      notifyHouse(th, "🎁 " + me.name + " дарит " + what + (note && kind !== "note" ? " · «" + note + "»" : note ? ": «" + note + "»" : ""));
+      send(ws, { type: "toast", text: "Подарок отправлен 🎁" });
+      send(ws, { type: "gift_ok", coins: Math.round(CUR.coins), inv: CUR.inv || {} });
+      markDirty(ws.house, false);
+      markDirty(ws.visiting, true);
+      broadcast(ws.visiting);
       return;
     }
 
@@ -1281,7 +1379,7 @@ wss.on("connection", (ws) => {
       if (now - (ws.lastAct || 0) < gap) return;
       ws.lastAct = now;
       let text;
-      if (msg.type === "cook") text = doCook(house, ws.role, msg.score);
+      if (msg.type === "cook") text = doCook(house, ws.role, msg.score, msg.recipe);
       else if (msg.type === "clean") text = doClean(house, ws.role, msg.spots);
       else text = doAction(house, ws.role);
       send(ws, { type: "toast", text });
