@@ -310,7 +310,9 @@ function makePlayer(id, role, name) {
   };
 }
 
-const SHOP = { plant1: 3, plant2: 3, plant3: 3, lamp1: 4, lamp2: 4, night: 5, tvs: 6, tv: 10, arm: 7, aqua: 12, shelf: 8, pouf: 4, lamp3: 4, shower: 10, w_pink: 5, w_mint: 5, w_lav: 5, w_sun: 5, w_blue: 5, f_light: 5, f_dark: 5, f_gray: 5, f_pink: 5 };
+const SHOP = { plant1: 3, plant2: 3, plant3: 3, lamp1: 4, lamp2: 4, night: 5, tvs: 6, tv: 10, arm: 7, aqua: 12, shelf: 8, pouf: 4, lamp3: 4, shower: 10, w_pink: 5, w_mint: 5, w_lav: 5, w_sun: 5, w_blue: 5, f_light: 5, f_dark: 5, f_gray: 5, f_pink: 5,
+  love: 9, desk: 8, bigp: 5, mirr: 6, ctree: 8, pbed: 5, piano: 14, xmas: 8, bean: 5,
+  a_cap: 5, a_beret: 5, a_cat: 6, a_crown: 10, a_bow: 5, a_santa: 6, a_phones: 8, a_round: 5, a_sun: 6 };
 
 function publicState(code) {
   const house = houses[code];
@@ -346,6 +348,8 @@ function publicState(code) {
       plan: house.plan || 0,
       moved: house.moved || {},
       paint: house.paint || { wall: null, floor: null },
+      hidden: house.hidden || {},
+      pet: house.pet ? { kind: house.pet.kind, fed: house.pet.fed } : null,
       guests: guestList(code),
       friends: (house.friends || []).map(friendInfo).filter(Boolean),
       requests: Object.keys(house.fr_in || {}).map((c) => ({ code: c, label: houses[c] ? houseLabel(houses[c]) : "Дом" })),
@@ -830,7 +834,7 @@ wss.on("connection", (ws) => {
 
     if (msg.type === "move_item" || msg.type === "reset_layout") {
       if (!CUR) return;
-      if (msg.type === "reset_layout") CUR.moved = {};
+      if (msg.type === "reset_layout") { CUR.moved = {}; CUR.hidden = {}; }
       else {
         const id = String(msg.id || "");
         const x = Math.floor(Number(msg.x)), y = Math.floor(Number(msg.y));
@@ -839,6 +843,86 @@ wss.on("connection", (ws) => {
         CUR.moved[id] = { x, y, r: Math.max(0, Math.min(3, Math.floor(Number(msg.r) || 0))) };
       }
       markDirty(ws.house, true);
+      broadcast(ws.house);
+      return;
+    }
+
+    if (msg.type === "hide_item" || msg.type === "show_item") {
+      if (!CUR || !ws.house) return;
+      const id = String(msg.id || "");
+      if (!/^[a-z0-9_]{1,30}$/.test(id)) return;
+      if (!CUR.hidden) CUR.hidden = {};
+      if (msg.type === "hide_item") {
+        if (Object.keys(CUR.hidden).length >= 60) return;
+        CUR.hidden[id] = 1;
+      } else delete CUR.hidden[id];
+      markDirty(ws.house, true);
+      broadcast(ws.house);
+      return;
+    }
+
+    if (msg.type === "fun") {
+      if (!CUR || !ws.house || !CUR.players[ws.role]) return;
+      const FUN = { fish: 20 * 60000, tv: 10 * 60000, piano: 5 * 60000 };
+      const kind = String(msg.kind || "");
+      if (!FUN[kind]) return;
+      if (!ws.funAt) ws.funAt = {};
+      const now = Date.now();
+      if (now - (ws.funAt[kind] || 0) < FUN[kind]) {
+        const left = Math.ceil((FUN[kind] - (now - (ws.funAt[kind] || 0))) / 60000);
+        send(ws, { type: "toast", text: (kind === "fish" ? "Рыбки пока сыты 🐟" : kind === "tv" ? "Приставка остывает 🎮" : "Пальцы устали 🎹") + " Приходи через " + left + " мин" });
+        return;
+      }
+      ws.funAt[kind] = now;
+      const p = CUR.players[ws.role];
+      let text;
+      if (kind === "fish") {
+        p.mood = clamp(p.mood + 8);
+        CUR.coins += 1;
+        text = "Рыбки довольны! 🐠 +8 😊 +1 🪙";
+      } else if (kind === "tv") {
+        const sc = Math.max(0, Math.min(25, Math.floor(Number(msg.score) || 0)));
+        const coins = Math.min(3, Math.floor(sc / 6));
+        p.mood = clamp(p.mood + 4 + Math.min(14, sc));
+        CUR.coins += coins;
+        text = "Поиграл в приставку 🎮 Очки: " + sc + (coins ? " · +" + coins + " 🪙" : "");
+      } else {
+        p.mood = clamp(p.mood + 4);
+        text = "Красивая мелодия! 🎹 +4 😊";
+      }
+      send(ws, { type: "toast", text });
+      markDirty(ws.house, false);
+      broadcast(ws.house);
+      return;
+    }
+
+    if (msg.type === "pet_set") {
+      if (!CUR || !ws.house || !CUR.players[ws.role]) return;
+      const kind = String(msg.kind || "");
+      if (!["cat", "dog", "bunny", "fox"].includes(kind)) return;
+      const cost = CUR.pet ? (CUR.pet.kind === kind ? 0 : 10) : 20;
+      if (CUR.pet && CUR.pet.kind === kind) return;
+      if (CUR.coins < cost) { send(ws, { type: "toast", text: "Не хватает монет 🪙" }); return; }
+      CUR.coins -= cost;
+      CUR.pet = { kind, fed: Date.now() };
+      notifyHouse(CUR, "В доме новый питомец! 🐾");
+      send(ws, { type: "toast", text: "Теперь у вас есть питомец! 🐾" });
+      markDirty(ws.house, true);
+      broadcast(ws.house);
+      return;
+    }
+
+    if (msg.type === "pet_feed") {
+      if (!CUR || !ws.house || !CUR.pet || !CUR.players[ws.role]) return;
+      const now = Date.now();
+      if (now - (ws.petAt || 0) < 90000) { send(ws, { type: "toast", text: "Питомец уже поласкан 🐾" }); return; }
+      ws.petAt = now;
+      const hungry = now - (CUR.pet.fed || 0) > 6 * 3600000;
+      CUR.pet.fed = now;
+      const p = CUR.players[ws.role];
+      p.mood = clamp(p.mood + (hungry ? 6 : 3));
+      send(ws, { type: "toast", text: hungry ? "Питомец поел и счастлив! 🍖 +6 😊" : "Питомец мурлычет 🐾 +3 😊" });
+      markDirty(ws.house, false);
       broadcast(ws.house);
       return;
     }
@@ -1148,9 +1232,17 @@ wss.on("connection", (ws) => {
       if (!me || !L || typeof L !== "object") return;
       const hex = (v) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
       if (!["human", "animal", "ghost"].includes(L.type)) return;
-      if (!["short", "long", "bun"].includes(L.style)) return;
+      if (!["short", "long", "bun", "spiky", "pony", "bob", "curly", "braid"].includes(L.style)) return;
       if (!hex(L.skin) || !hex(L.hair) || !hex(L.shirt) || !hex(L.pants)) return;
-      me.look = { type: L.type, style: L.style, skin: L.skin, hair: L.hair, shirt: L.shirt, pants: L.pants };
+      const top = ["tee", "hoodie", "dress", "stripe"].includes(L.top) ? L.top : "tee";
+      const hat = ["cap", "beret", "cat", "crown", "bow", "santa", "phones"].includes(L.hat) ? L.hat : "none";
+      const gl = ["round", "sun"].includes(L.gl) ? L.gl : "none";
+      const own = houses[code].owned || [];
+      if ((hat !== "none" && !own.includes("a_" + hat)) || (gl !== "none" && !own.includes("a_" + gl))) {
+        send(ws, { type: "toast", text: "Сначала купи этот аксессуар 🪙" });
+        return;
+      }
+      me.look = { type: L.type, style: L.style, skin: L.skin, hair: L.hair, shirt: L.shirt, pants: L.pants, top, hat, gl };
       send(ws, { type: "toast", text: "Новый образ! ✨" + statAdd(houses[code], "look", 1) });
       markDirty(code, true);
       broadcast(code);
