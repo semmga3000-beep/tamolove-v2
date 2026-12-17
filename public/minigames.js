@@ -292,6 +292,7 @@
     if (wantStove()) { startCook(); return true; }
     if (wantClean()) { startScrub(); return true; }
     if (typeof wantSit === "function" && wantSit()) { sendMsg({ type: "ask_sit" }); return true; }
+    if (typeof wantExtra === "function" && wantExtra()) return true;
     return false;
   }
 
@@ -526,8 +527,14 @@
     LAYOUT.items = LAYOUT.items.filter((i) => !i.sid);
     for (const c of CATALOG) {
       if (!owned.includes(c.id)) continue;
+      const hk = keyOf(c.id === "tv" ? "tvs" : c.id);
+      if (hiddenMap[hk]) continue;
       const it = Object.assign({ w: 1, h: 1, solid: true, sid: c.id, k: c.id }, c.it, curPlan === 2 && c.it2 ? c.it2 : {});
-      pose(it, moved[keyOf(c.id === "tv" ? "tvs" : c.id)]);
+      pose(it, moved[hk]);
+      if (!moved[hk] && it.solid && typeof fitOK === "function" && !fitOK(it, it.x, it.y, false)) {
+        const p = fitFree(it);
+        if (p) { it.x = p.x; it.y = p.y; }
+      }
       LAYOUT.items.push(it);
     }
     if (typeof NPCS !== "undefined") {
@@ -990,6 +997,7 @@
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const SNAP = { map: clone(LAYOUT.map), rugs: clone(LAYOUT.rugs), decor: clone(LAYOUT.decor), zones: clone(ZONES), spawn: clone(LAYOUT.spawn), items: LAYOUT.items.filter((i) => !i.sid).map((i) => { const c = clone(i); c.k = i.t + "_" + i.x + "_" + i.y; return c; }) };
   let moved = {};
+  let hiddenMap = {};
 
   // ---------- Третья планировка: большая гостиная по центру ----------
   const PLAN2 = {
@@ -1073,7 +1081,7 @@
       pose(c, moved[keyOf(c.k)]);
       if (f) { if (c.dir === "left") c.dir = "right"; else if (c.dir === "right") c.dir = "left"; }
       return c;
-    });
+    }).filter((c) => !hiddenMap[keyOf(c.k)]);
     LAYOUT.spawn = f ? { caregiver: { x: 20 - SRC.spawn.caregiver.x, y: SRC.spawn.caregiver.y }, receiver: { x: 20 - SRC.spawn.receiver.x, y: SRC.spawn.receiver.y } } : clone(SRC.spawn);
     for (const k of Object.keys(ZONES)) delete ZONES[k];
     for (const k of Object.keys(SRC.zones)) ZONES[k] = f ? SRC.zones[k].map(mx) : clone(SRC.zones[k]);
@@ -1121,6 +1129,13 @@
       const str = JSON.stringify(msg.house.moved);
       if (str !== JSON.stringify(moved)) {
         moved = msg.house.moved;
+        if (curPlan !== null && msg.house.plan === curPlan) { applyPlan(curPlan, false); posHi(); }
+      }
+    }
+    if (msg && msg.type === "state" && msg.house && msg.house.hidden) {
+      const hs = JSON.stringify(msg.house.hidden);
+      if (hs !== JSON.stringify(hiddenMap)) {
+        hiddenMap = msg.house.hidden;
         if (curPlan !== null && msg.house.plan === curPlan) { applyPlan(curPlan, false); posHi(); }
       }
     }
@@ -1345,7 +1360,7 @@
   }
   ep.querySelector("#eRot").onclick = rotate;
   ep.querySelector("#eDone").onclick = () => setEdit(false);
-  ep.querySelector("#eReset").onclick = () => { moved = {}; applyPlan(curPlan, false); sel = null; posHi(); sendMsg({ type: "reset_layout" }); };
+  ep.querySelector("#eReset").onclick = () => { moved = {}; hiddenMap = {}; applyPlan(curPlan, false); sel = null; posHi(); sendMsg({ type: "reset_layout" }); };
   canvas.addEventListener("pointerdown", (e) => {
     if (!editOn) return;
     e.stopPropagation();
@@ -1723,7 +1738,7 @@
     if (visiting) {
       if (msg && msg.type === "visit_state") {
         const st = msg.state, H = st.house || {};
-        prevH15({ type: "state", code: st.code, players: {}, house: { clean: H.clean, bowl: H.bowl, plan: H.plan, moved: H.moved, owned: H.owned, paint: H.paint } });
+        prevH15({ type: "state", code: st.code, players: {}, house: { clean: H.clean, bowl: H.bowl, plan: H.plan, moved: H.moved, owned: H.owned, paint: H.paint, hidden: H.hidden, pet: H.pet } });
         const list = [];
         for (const rl of ["caregiver", "receiver"]) { const p = st.players && st.players[rl]; if (p) list.push(Object.assign({ id: rl, role: rl }, p)); }
         setNpcs("r_", list);
@@ -1783,6 +1798,500 @@
       return;
     }
     prevH16(msg);
+  };
+
+
+  // =====================================================================
+  // ОБНОВЛЕНИЕ: убрать мебель, новая мебель, приставка, рыбки, пианино,
+  // питомцы, причёски, одежда и аксессуары
+  // =====================================================================
+
+  // ---------- Новая мебель ----------
+  SPR.loveseat = (x, y, w) => {
+    const W = w * 16;
+    r(x, y + 2, W, 13, "#b0504f"); r(x, y + 2, W, 4, "#c96a68");
+    r(x + 3, y + 7, W - 6, 6, "#d98a88");
+    r(x, y + 6, 3, 9, "#964140"); r(x + W - 3, y + 6, 3, 9, "#964140");
+  };
+  SPR.desk = (x, y, w) => {
+    const W = w * 16;
+    r(x, y + 6, W, 3, "#b88a5c"); r(x, y + 6, W, 1, "#d0a574");
+    r(x + 1, y + 9, 2, 6, "#7a5232"); r(x + W - 3, y + 9, 2, 6, "#7a5232");
+    r(x + 3, y + 9, W - 6, 3, "#946840");
+    r(x + W / 2 - 5, y - 3, 10, 8, "#22252e"); r(x + W / 2 - 4, y - 2, 8, 6, "#6fa8e8");
+    r(x + W / 2 - 1, y + 5, 2, 2, "#22252e");
+    r(x + 2, y + 3, 3, 3, "#e8d49a");
+  };
+  SPR.bigplant = (x, y) => {
+    r(x + 4, y + 10, 8, 6, "#8a5a3a"); r(x + 3, y + 9, 10, 2, "#a5704a");
+    r(x + 7, y - 6, 2, 16, "#2f6f3a");
+    r(x + 1, y - 4, 7, 5, "#3f9f4a"); r(x + 8, y - 6, 7, 5, "#4fb35a"); r(x + 2, y + 2, 6, 4, "#4fb35a");
+    r(x + 9, y + 1, 6, 4, "#3f9f4a"); r(x + 4, y - 9, 8, 5, "#5ec46a");
+  };
+  SPR.mirror = (x, y) => {
+    r(x + 3, y - 12, 10, 26, "#8a5a2c"); r(x + 4, y - 11, 8, 24, "#bfe4f2");
+    r(x + 5, y - 9, 2, 8, "#e8f6fb"); r(x + 4, y + 13, 8, 3, "#6b4a2c");
+  };
+  SPR.cattree = (x, y) => {
+    r(x + 2, y + 11, 12, 4, "#a8744c"); r(x + 6, y + 1, 4, 11, "#d9c19a");
+    r(x + 2, y - 1, 12, 3, "#b07b4a"); r(x + 3, y + 6, 4, 2, "#b07b4a");
+    r(x + 11, y - 3, 3, 3, "#ff8fb1");
+  };
+  SPR.petbed = (x, y) => {
+    r(x + 1, y + 9, 14, 6, "#c9809f"); r(x + 2, y + 8, 12, 2, "#d994ae");
+    r(x + 3, y + 10, 10, 4, "#f4c0d2");
+  };
+  SPR.piano = (x, y, w) => {
+    const W = w * 16;
+    r(x, y - 4, W, 19, "#2a2a30"); r(x, y - 4, W, 3, "#3f3f4a");
+    r(x + 1, y + 8, W - 2, 5, "#ffffff");
+    for (let i = 3; i < W - 2; i += 5) r(x + i, y + 8, 2, 3, "#22222a");
+    r(x + 2, y - 1, W - 4, 5, "#1a1a20");
+  };
+  SPR.xmas = (x, y) => {
+    r(x + 6, y + 12, 4, 4, "#6b4a2c");
+    r(x + 2, y + 7, 12, 6, "#2f8f4a"); r(x + 3, y + 1, 10, 7, "#3fa85a"); r(x + 5, y - 5, 6, 7, "#4fbf6a"); r(x + 7, y - 9, 2, 5, "#4fbf6a");
+    r(x + 6, y - 11, 4, 3, "#ffd24d");
+    const on = Math.floor(curNow / 500) % 2;
+    r(x + 4, y + 9, 2, 2, on ? "#ff4d6d" : "#ffd24d"); r(x + 10, y + 8, 2, 2, on ? "#6fa8ff" : "#ff4d6d");
+    r(x + 6, y + 3, 2, 2, on ? "#ffd24d" : "#6fa8ff"); r(x + 8, y - 2, 2, 2, on ? "#ff4d6d" : "#ffd24d");
+    r(x + 1, y + 13, 4, 3, "#e0507a"); r(x + 11, y + 13, 4, 3, "#6fa8ff");
+  };
+  SPR.bean = (x, y) => {
+    r(x + 2, y + 5, 12, 10, "#4fa3a5"); r(x + 3, y + 4, 10, 2, "#6fc3c5");
+    r(x + 4, y + 7, 8, 5, "#5fb3b5");
+  };
+  SYM.push("bigplant", "xmas", "bean", "cattree", "petbed", "mirror");
+  TALL.push("bigplant", "xmas", "mirror");
+  CATALOG.push(
+    { id: "love", n: "Диванчик на двоих", e: "🛋️", c: 9, it: { t: "loveseat", x: 11, y: 5, w: 2 }, it2: { x: 11, y: 5, w: 2 } },
+    { id: "desk", n: "Письменный стол", e: "🖥️", c: 8, it: { t: "desk", x: 4, y: 4, w: 2 }, it2: { x: 4, y: 4, w: 2 } },
+    { id: "bigp", n: "Большое растение", e: "🌴", c: 5, it: { t: "bigplant", x: 8, y: 9 }, it2: { x: 8, y: 9 } },
+    { id: "mirr", n: "Зеркало", e: "🪞", c: 6, it: { t: "mirror", x: 7, y: 9 }, it2: { x: 7, y: 9 } },
+    { id: "ctree", n: "Когтеточка", e: "🐈", c: 8, it: { t: "cattree", x: 9, y: 9 }, it2: { x: 9, y: 9 } },
+    { id: "pbed", n: "Лежанка питомца", e: "🛏️", c: 5, it: { t: "petbed", x: 10, y: 9, solid: false }, it2: { x: 10, y: 9 } },
+    { id: "piano", n: "Пианино (можно играть)", e: "🎹", c: 14, it: { t: "piano", x: 14, y: 5, w: 2 }, it2: { x: 14, y: 5, w: 2 } },
+    { id: "xmas", n: "Новогодняя ёлка", e: "🎄", c: 8, it: { t: "xmas", x: 12, y: 9 }, it2: { x: 12, y: 9 } },
+    { id: "bean", n: "Кресло-мешок", e: "🟦", c: 5, it: { t: "bean", x: 13, y: 9 }, it2: { x: 13, y: 9 } }
+  );
+  const NOREMOVE = ["stove", "bowl", "bed", "table", "chair", "bucket", "washer", "basket", "fridge", "sink", "window", "pet", "npc"];
+  const TNAMES = { plant: "Цветок", lamp: "Лампа", nightstand: "Тумбочка", wardrobe: "Шкаф", dresser: "Комод", counter: "Кухонная тумба", bookshelf: "Книжный шкаф", coffeetable: "Журнальный столик", sofa: "Диван", cabinet: "Шкафчик", shower: "Душ", picture: "Картина", shelf: "Полка", tvstand: "Тумба с телевизором", tvs: "Тумба с телевизором", armchair: "Кресло", pouf: "Пуф", aquarium: "Аквариум" };
+
+  // ---------- Свободное место: умный выбор клетки ----------
+  function fitOK(it, nx, ny, strict) {
+    for (let tx = nx; tx < nx + it.w; tx++) for (let ty = ny; ty < ny + it.h; ty++) {
+      const c = tileAt(tx, ty);
+      if (c === "#" || c === "d") return false;
+      if (strict) for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (tileAt(tx + d[0], ty + d[1]) === "d") return false;
+    }
+    for (const o of LAYOUT.items) {
+      if (o !== it && o.solid && o.t !== "npc" && o.x < nx + it.w && nx < o.x + o.w && o.y < ny + it.h && ny < o.y + o.h) return false;
+    }
+    return true;
+  }
+  function fitFree(it) {
+    for (let rad = 0; rad < 16; rad++) {
+      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+        const nx = it.x + dx, ny = it.y + dy;
+        if (fitOK(it, nx, ny, true)) return { x: nx, y: ny };
+      }
+    }
+    return null;
+  }
+
+  // ---------- Убрать мебель / склад ----------
+  const stBtn = document.createElement("button");
+  stBtn.textContent = "📦 Склад";
+  stBtn.style.cssText = "border:none;border-radius:12px;background:#8fbf8f;color:#fff;font-size:15px;padding:9px 14px;margin:3px";
+  const rmBtn = document.createElement("button");
+  rmBtn.textContent = "🗑 Убрать";
+  rmBtn.style.cssText = "border:none;border-radius:12px;background:#e07a7a;color:#fff;font-size:15px;padding:9px 14px;margin:3px";
+  ep.querySelector("#eRot").parentNode.appendChild(rmBtn);
+  ep.querySelector("#eRot").parentNode.appendChild(stBtn);
+  rmBtn.onclick = () => {
+    const it = sel && itemByKey(sel);
+    if (!it) { showToast("Сначала нажми на мебель 👆"); return; }
+    if (NOREMOVE.includes(it.t)) { showToast("Это убрать нельзя: на нём держится игра 🔒"); return; }
+    const key = keyOf(sel);
+    hiddenMap[key] = 1;
+    sendMsg({ type: "hide_item", id: key });
+    sel = null;
+    applyPlan(curPlan, false);
+    posHi();
+    showToast("Убрано на склад 📦");
+  };
+  const stBox = document.createElement("div");
+  stBox.style.cssText = "position:fixed;inset:0;background:rgba(60,20,40,.6);display:none;z-index:50;align-items:center;justify-content:center";
+  document.body.appendChild(stBox);
+  function labelOf(key) {
+    const k = curPlan === 2 ? key.replace(/^q_/, "") : key;
+    const c = CATALOG.find((x) => x.id === k || (k === "tvs" && x.id === "tvs"));
+    if (c) return c.e + " " + c.n.replace(" (нужна тумба)", "");
+    const t = k.split("_")[0];
+    return "📦 " + (TNAMES[t] || "Предмет");
+  }
+  function renderStorage() {
+    const keys = Object.keys(hiddenMap).filter((k) => (curPlan === 2 ? k.startsWith("q_") : !k.startsWith("q_")));
+    stBox.innerHTML = '<div style="background:#fff8f0;border:3px solid #6b2d45;border-radius:14px;padding:14px;width:92%;max-width:360px;max-height:80%;overflow:auto;text-align:center"><b style="font-size:18px">📦 Склад</b><div id="stList"></div><button id="stClose" style="margin-top:10px;border:none;border-radius:12px;background:#b79bd1;color:#fff;font-size:16px;padding:10px 20px">Закрыть</button></div>';
+    const list = stBox.querySelector("#stList");
+    if (!keys.length) list.innerHTML = '<p style="font-size:14px">Склад пуст. Убранная мебель появится здесь.</p>';
+    for (const key of keys) {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;align-items:center;gap:8px;margin:7px 0;text-align:left;font-size:14px";
+      row.innerHTML = '<span style="flex:1">' + labelOf(key) + "</span>";
+      const b = document.createElement("button");
+      b.textContent = "Поставить";
+      b.style.cssText = "border:none;border-radius:10px;background:#ff6f91;color:#fff;font-size:14px;padding:8px 12px";
+      b.onclick = () => restoreItem(key);
+      row.appendChild(b);
+      list.appendChild(row);
+    }
+    stBox.querySelector("#stClose").onclick = () => { stBox.style.display = "none"; };
+  }
+  function restoreItem(key) {
+    delete hiddenMap[key];
+    sendMsg({ type: "show_item", id: key });
+    applyPlan(curPlan, false);
+    const base = curPlan === 2 ? key.replace(/^q_/, "") : key;
+    const it = LAYOUT.items.find((i) => (i.sid ? (i.sid === "tv" ? "tvs" : i.sid) : i.k) === base);
+    if (it && it.solid !== false && !fitOK(it, it.x, it.y, false)) {
+      const p = fitFree(it);
+      if (p) {
+        sel = base;
+        const nw = it.w, nh = it.h;
+        const cx = curPlan === 1 ? 20 - p.x - nw : p.x;
+        moved[key] = { x: cx, y: p.y, r: canonRot(it) };
+        sendMsg({ type: "move_item", id: key, x: cx, y: p.y, r: canonRot(it) });
+        sel = null;
+        applyPlan(curPlan, false);
+      }
+    }
+    renderStorage();
+    showToast("Поставлено 🛋️");
+  }
+  stBtn.onclick = () => { renderStorage(); stBox.style.display = "flex"; };
+
+  // ---------- Игры у мебели: приставка, рыбки, пианино ----------
+  function itemNear(sid, d) {
+    const it = LAYOUT.items.find((i) => i.sid === sid);
+    if (!it) return false;
+    const dx = Math.max(it.x - player.x, 0, player.x - (it.x + it.w));
+    const dy = Math.max(it.y - player.y, 0, player.y - (it.y + it.h));
+    return Math.hypot(dx, dy) <= (d || 1.4);
+  }
+  const PIANO = [262, 294, 330, 349, 392, 440, 494, 523];
+  function playPiano() {
+    let t = 0;
+    const ms = [0, 2, 4, 2, 4, 5, 7, 4, 2, 0].map((n) => PIANO[Math.min(7, Math.max(0, n))]);
+    for (const f of ms) { tone(f, 0.28, "triangle", 0.16, t); t += 0.26; }
+    floatFx("🎵", 6);
+  }
+  // мини-игра приставки
+  const cg = document.createElement("div");
+  cg.style.cssText = "position:fixed;inset:0;background:rgba(40,20,60,.72);display:none;align-items:center;justify-content:center;z-index:45;touch-action:none";
+  cg.innerHTML = '<div style="background:#1f1b2e;border:3px solid #6b2d45;border-radius:16px;padding:12px;width:min(92vw,360px);text-align:center;color:#fff;font-family:sans-serif"><div style="font-weight:bold;font-size:18px">🎮 Приставка</div><canvas id="cgC" width="300" height="200" style="width:100%;border-radius:10px;background:#2b2750;touch-action:none;display:block;margin:8px 0"></canvas><div id="cgH" style="font-size:14px;min-height:36px"></div><button id="cgX" style="width:100%;border:none;border-radius:12px;background:#c9a0b0;color:#fff;font-size:15px;padding:9px">Закрыть</button></div>';
+  document.body.appendChild(cg);
+  const cgC = cg.querySelector("#cgC"), cgx = cgC.getContext("2d"), cgH = cg.querySelector("#cgH");
+  let cgGame = null, cgRaf = 0;
+  function cgClose() { cgGame = null; cancelAnimationFrame(cgRaf); cg.style.display = "none"; }
+  cg.querySelector("#cgX").onclick = cgClose;
+  function startConsole() {
+    cgGame = { t: 12, score: 0, items: [], next: 0.2, done: false, last: performance.now() };
+    cgH.textContent = "Лови ⭐ пальцем. Бомбы 💣 не трогай!";
+    cg.style.display = "flex";
+    const tick = (now) => {
+      const g = cgGame;
+      if (!g) return;
+      const dt = Math.min(0.05, (now - g.last) / 1000);
+      g.last = now;
+      if (!g.done) {
+        g.t -= dt; g.next -= dt;
+        if (g.next <= 0 && g.items.length < 4) { g.next = 0.5; g.items.push({ x: 28 + Math.random() * 244, y: 40 + Math.random() * 140, life: 1.3, bomb: Math.random() < 0.25 }); }
+        for (const it of g.items) it.life -= dt;
+        g.items = g.items.filter((it) => it.life > 0);
+        if (g.t <= 0) {
+          g.done = true;
+          cgH.textContent = "Игра окончена! Очки: " + g.score;
+          sendMsg({ type: "fun", kind: "tv", score: g.score });
+          setTimeout(cgClose, 1600);
+        }
+      }
+      cgx.clearRect(0, 0, 300, 200);
+      cgx.fillStyle = "#2b2750"; cgx.fillRect(0, 0, 300, 200);
+      cgx.fillStyle = "#fff"; cgx.font = "bold 14px sans-serif"; cgx.textAlign = "left";
+      cgx.fillText("⏱ " + Math.ceil(Math.max(0, g.t)) + " с", 8, 20);
+      cgx.textAlign = "right"; cgx.fillText("Очки: " + g.score, 292, 20);
+      cgx.textAlign = "center"; cgx.font = "28px sans-serif";
+      for (const it of g.items) cgx.fillText(it.bomb ? "💣" : "⭐", it.x, it.y + 9);
+      cgRaf = requestAnimationFrame(tick);
+    };
+    cgRaf = requestAnimationFrame(tick);
+  }
+  cgC.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const g = cgGame;
+    if (!g || g.done) return;
+    const rc = cgC.getBoundingClientRect();
+    const px = ((e.clientX - rc.left) * 300) / rc.width, py = ((e.clientY - rc.top) * 200) / rc.height;
+    for (const it of g.items) {
+      if (Math.hypot(it.x - px, it.y - py) < 26) {
+        if (it.bomb) { g.score = Math.max(0, g.score - 2); tone(120, 0.2, "sawtooth", 0.15); } else { g.score += 1; tone(700 + g.score * 20, 0.08, "square", 0.1); }
+        it.life = 0;
+        break;
+      }
+    }
+  });
+
+  // ---------- Питомцы ----------
+  let pet = null; // { kind, fed }
+  let petVer = 0;
+  const PETKINDS = [["cat", "🐱", "Кот"], ["dog", "🐶", "Пёс"], ["bunny", "🐰", "Кролик"], ["fox", "🦊", "Лиса"]];
+  const petItem = { t: "pet", id: "pet", k: "pet", x: 8, y: 8, w: 1, h: 0.4, solid: false };
+  let petTiles = null, petCache = {}, petSeedBase = 7;
+  function petBlocked(tx, ty) {
+    const c = tileAt(tx, ty);
+    if (c === "#") return true;
+    return LAYOUT.items.some((i) => i.solid && i.t !== "npc" && tx >= i.x && tx < i.x + i.w && ty >= i.y && ty < i.y + i.h);
+  }
+  function petInit() {
+    petTiles = [];
+    for (let ty = 0; ty < ROWS; ty++) for (let tx = 0; tx < COLS; tx++) if (!petBlocked(tx, ty) && tileAt(tx, ty) !== "d") petTiles.push([tx, ty]);
+    petCache = {};
+  }
+  function rnd(i, k) { let h = (petSeedBase * 7919 + i * 104729 + k * 1299709) >>> 0; h ^= h << 13; h >>>= 0; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; }
+  function petWp(i) { const n = petTiles.length; return n ? petTiles[Math.floor(rnd(i, 1) * n)] : [8, 8]; }
+  function petPath(a, b) {
+    const key = a + ">" + b;
+    if (petCache[key]) return petCache[key];
+    const prev = { [a]: null }, q = [a];
+    let found = false;
+    while (q.length && !found) {
+      const c = q.shift();
+      if (c === b) { found = true; break; }
+      const [cx, cy] = c.split(",").map(Number);
+      for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + d[0], ny = cy + d[1], k = nx + "," + ny;
+        if (prev[k] !== undefined || petBlocked(nx, ny)) continue;
+        prev[k] = c; q.push(k);
+      }
+    }
+    let pts = [];
+    if (found) for (let n = b; n; n = prev[n]) { const [x, y] = n.split(",").map(Number); pts.unshift([x + 0.5, y + 0.5]); }
+    else pts = [[Number(a.split(",")[0]) + 0.5, Number(a.split(",")[1]) + 0.5]];
+    const keys = Object.keys(petCache);
+    if (keys.length > 40) delete petCache[keys[0]];
+    petCache[key] = pts;
+    return pts;
+  }
+  const SEG = 14000, SPEEDP = 2.0;
+  function petPos(tm) {
+    if (!petTiles) petInit();
+    const i = Math.floor(tm / SEG), f = (tm % SEG) / 1000;
+    const a = petWp(i - 1), b = petWp(i);
+    const pts = petPath(a[0] + "," + a[1], b[0] + "," + b[1]);
+    let left = f * SPEEDP, x = pts[0][0], y = pts[0][1], fx = "right", moving = false;
+    for (let k = 1; k < pts.length; k++) {
+      const dx = pts[k][0] - x, dy = pts[k][1] - y, d = Math.hypot(dx, dy);
+      if (dx) fx = dx > 0 ? "right" : "left";
+      if (left <= d) { x += (dx / d) * left; y += (dy / d) * left; moving = true; left = -1; break; }
+      left -= d; x = pts[k][0]; y = pts[k][1];
+    }
+    return { x, y, fx, moving, hop: petWp(i + 1000)[0] };
+  }
+  let petNow = { x: 8, y: 8, fx: "right", moving: false };
+  const PCOL = { cat: ["#e8a050", "#f5c27a", "#ffb6c8"], dog: ["#a8744c", "#d9b28a", "#3a2a20"], bunny: ["#f4f4f8", "#ffffff", "#ffb6c8"], fox: ["#e8803a", "#ffffff", "#3a2a20"] };
+  SPR.pet = (x, y, w, h, it) => {
+    if (!pet) return;
+    const c = PCOL[pet.kind] || PCOL.cat, p = petNow, nowt = performance.now();
+    const bx = Math.round(p.x * T), by = Math.round(p.y * T) + 3;
+    const fl = p.fx === "left" ? -1 : 1;
+    const R = (dx, dy, ww, hh, col) => { const X = fl === 1 ? bx + dx : bx - dx - ww; r(X, by + dy, ww, hh, col); };
+    const step = p.moving ? Math.floor(nowt / 120) % 2 : 0;
+    r(bx - 6, by + 2, 12, 3, "rgba(0,0,0,0.18)");
+    // тело
+    R(-5, -6, 10, 6, c[0]);
+    R(-5, -6, 10, 1, c[1]);
+    // лапы
+    R(-4, 0, 2, 2 + step, c[0]); R(2, 0, 2, 3 - step, c[0]);
+    // голова
+    R(3, -10, 6, 6, c[0]);
+    R(6, -7, 2, 2, c[1]);
+    R(7, -9, 1, 1, "#222");
+    // уши/хвост по виду
+    if (pet.kind === "cat") { R(3, -12, 2, 2, c[0]); R(7, -12, 2, 2, c[0]); R(-8, -9 + (Math.floor(nowt / 300) % 2), 3, 5, c[0]); }
+    else if (pet.kind === "dog") { R(3, -11, 2, 4, c[2]); R(8, -9, 2, 1, "#222"); R(-7, -8 + (Math.floor(nowt / 200) % 2), 2, 4, c[0]); }
+    else if (pet.kind === "bunny") { R(4, -15, 2, 6, c[0]); R(7, -15, 2, 6, c[0]); R(4, -14, 1, 4, c[2]); R(-7, -4, 3, 3, "#fff"); }
+    else { R(3, -12, 2, 2, c[0]); R(7, -12, 2, 2, c[0]); R(-10, -7, 6, 3, c[0]); R(-10, -7, 2, 3, "#fff"); R(8, -7, 2, 2, "#fff"); }
+    if (petHungry()) { ctx.font = "9px sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "#fff"; ctx.fillText("🍖", bx, by - 17 - (Math.floor(nowt / 400) % 2)); }
+  };
+  function petHungry() { return !!pet && Date.now() - (pet.fed || 0) > 6 * 3600000; }
+  function syncPet() {
+    LAYOUT.items = LAYOUT.items.filter((i) => i.t !== "pet");
+    if (pet) LAYOUT.items.push(petItem);
+  }
+  const syncOwned0 = syncOwned;
+  syncOwned = function () {
+    syncOwned0();
+    petInit();
+    syncPet();
+  };
+  (function petLoop() {
+    if (pet && petTiles) {
+      petNow = petPos(Date.now());
+      petItem.x = petNow.x - 0.5; petItem.y = petNow.y - 0.1;
+    }
+    requestAnimationFrame(petLoop);
+  })();
+  function nearPet() {
+    return !!pet && Math.hypot(petNow.x - player.x, petNow.y - player.y) < 1.7;
+  }
+  // магазин: питомцы
+  const renderShop0 = renderShop;
+  renderShop = function () {
+    renderShop0();
+    const box = document.getElementById("shopList");
+    const hd = document.createElement("div");
+    hd.innerHTML = "<b>🐾 Питомец</b>" + (pet ? '<div style="font-size:12px">Сейчас: ' + (PETKINDS.find((k) => k[0] === pet.kind) || ["", "🐾", ""])[1] + " Новый питомец: 🪙 10</div>" : '<div style="font-size:12px">Питомец ходит по дому. Его можно кормить и гладить</div>');
+    hd.style.margin = "12px 0 4px";
+    box.appendChild(hd);
+    for (const k of PETKINDS) {
+      if (pet && pet.kind === k[0]) continue;
+      const cost = pet ? 10 : 20;
+      const b = document.createElement("button");
+      b.textContent = k[1] + " " + k[2] + " 🪙 " + cost;
+      b.style.cssText = "margin:3px;border:none;border-radius:10px;color:#fff;font-size:14px;padding:8px 10px;background:" + (coinsNow >= cost ? "#ff6f91" : "#c9b0b8");
+      b.onclick = () => sendMsg({ type: "pet_set", kind: k[0] });
+      box.appendChild(b);
+    }
+  };
+
+  // ---------- Действие у предметов ----------
+  function extraInfo() {
+    if (nearPet()) return ["🐾", petHungry() ? "Покормить" : "Погладить"];
+    if (itemNear("tv")) return ["🎮", "Поиграть"];
+    if (itemNear("aqua")) return ["🐟", "Покормить рыбок"];
+    if (itemNear("piano")) return ["🎹", "Играть"];
+    return null;
+  }
+  function wantExtra() {
+    if (!session || !myRole) return false;
+    if (nearPet()) { sendMsg({ type: "pet_feed" }); floatFx("❤️", 4); tone(880, 0.1, "triangle", 0.12); return true; }
+    if (itemNear("tv")) { startConsole(); return true; }
+    if (itemNear("aqua")) { sendMsg({ type: "fun", kind: "fish" }); floatFx("🐠", 5); tone(520, 0.1, "sine", 0.1); return true; }
+    if (itemNear("piano")) { sendMsg({ type: "fun", kind: "piano" }); playPiano(); return true; }
+    return false;
+  }
+  const prevAI = actionInfo;
+  actionInfo = function () {
+    const i = prevAI();
+    if (i[1] === "Действие") { const x = extraInfo(); if (x) return x; }
+    return i;
+  };
+
+  // ---------- Причёски, одежда, аксессуары ----------
+  PAL.hair.push("#7a2f2f", "#c9a06a", "#3fbf9f", "#9b6fc0", "#f4e4c1", "#1a1a22");
+  PAL.shirt.push("#e0507a", "#3f6fbf", "#2f8f6f", "#f0e0a0", "#8a5a3a", "#ff9fc0");
+  PAL.pants.push("#e8d8c0", "#7a2f2f", "#2f4f8f", "#d0a0b0");
+  PAL.skin.animal.push("#c9a06a", "#7a5a40");
+  PAL.skin.ghost.push("#d0ffd8", "#ffe8b0");
+  const STYLES2 = [["short", "Короткие"], ["long", "Длинные"], ["bun", "Пучок"], ["spiky", "Ёжик"], ["pony", "Хвост"], ["bob", "Каре"], ["curly", "Кудряшки"], ["braid", "Коса"]];
+  const TOPS = [["tee", "👕 Футболка"], ["hoodie", "🧥 Худи"], ["dress", "👗 Платье"], ["stripe", "🦓 Полоска"]];
+  const HATS = [["none", "Нет", 0], ["cap", "🧢 Кепка", 5], ["beret", "🎨 Берет", 5], ["cat", "🐱 Ушки", 6], ["crown", "👑 Корона", 10], ["bow", "🎀 Бант", 5], ["santa", "🎅 Новогодняя", 6], ["phones", "🎧 Наушники", 8]];
+  const GLS = [["none", "Нет", 0], ["round", "👓 Очки", 5], ["sun", "🕶️ Тёмные", 6]];
+  function accessChips(label, list, key, accKey) {
+    const L = cur();
+    const d = document.createElement("div");
+    d.style.margin = "3px 0";
+    d.innerHTML = "<b>" + label + "</b><br>";
+    for (const it of list) {
+      const id = it[0], price = it[2];
+      const has = id === "none" || owned.includes("a_" + id);
+      const b = document.createElement("button");
+      const on = (L[key] || "none") === id;
+      b.textContent = has ? it[1] : it[1] + " 🪙" + price;
+      b.style.cssText = "margin:2px;border-radius:9px;border:3px solid " + (on ? "#6b2d45" : "#e0a0b8") + ";font-size:13px;padding:4px 6px;background:" + (has ? "#fff" : "#fff3d0") + ";color:#6b2d45";
+      b.onclick = () => { if (has) { L[key] = id; renderLook(); } else if (coinsNow >= price) sendMsg({ type: "buy", id: "a_" + id }); else showToast("Не хватает монет 🪙"); };
+      d.appendChild(b);
+    }
+    look.appendChild(d);
+  }
+  const renderLook0 = renderLook;
+  renderLook = function () {
+    renderLook0();
+    const btns = [...look.children].filter((el) => el.tagName === "BUTTON");
+    const L = cur();
+    // заменяем старую «Причёску» на расширенную
+    for (const d of [...look.children]) if (d.tagName === "DIV" && d.firstChild && d.firstChild.textContent === "Причёска") d.remove();
+    chips("Причёска", STYLES2, () => L.style || "short", (v) => { L.style = v; });
+    if (L.type !== "ghost") chips("Фасон", TOPS, () => L.top || "tee", (v) => { L.top = v; });
+    accessChips("Шапка", HATS, "hat");
+    accessChips("Очки", GLS, "gl");
+    for (const b of btns) look.appendChild(b);
+    const noB = btns[1];
+    if (noB && !noB._x) { noB._x = 1; const o = noB.onclick; noB.onclick = () => { o(); const LL = cur(); for (const k of ["top", "hat", "gl"]) if (backup && backup[k] === undefined) delete LL[k]; }; }
+  };
+  const prevHx = handleMessage;
+  handleMessage = function (msg) {
+    prevHx(msg);
+    if (look.style.display === "block" && msg && msg.type === "state") { const sc = look.scrollTop; renderLook(); look.scrollTop = sc; }
+  };
+  // рисуем причёски, фасоны и аксессуары поверх героя
+  const drawCharacter0 = drawCharacter;
+  drawCharacter = function (c, look0, sleeping) {
+    drawCharacter0(c, look0, sleeping);
+    if (c._lyX !== undefined) return;
+    const type = look0.type || "human", st = look0.style || "short";
+    const nowt = performance.now();
+    const moving = c._mv && nowt - c._mv < 180, step = Math.floor(nowt / 110) % 2;
+    const px = Math.round(c.x * T - 5), py0 = Math.round(c.y * T - 10);
+    const py = py0 + (type === "ghost" ? Math.round(Math.sin(nowt / 400) * 1.5) : moving && step ? -1 : 0);
+    const up = c.facing === "up", hc = look0.hair;
+    ctx.globalAlpha = sleeping ? 0.55 : type === "ghost" ? 0.85 : 1;
+    // новые причёски
+    if (st === "spiky") { r(px + 1, py - 2, 2, 2, hc); r(px + 4, py - 3, 2, 3, hc); r(px + 7, py - 2, 2, 2, hc); }
+    else if (st === "pony") { if (up) r(px + 3, py + 3, 4, 7, hc); else r(c.facing === "left" ? px + 8 : px - 1, py + 2, 3, 8, hc); r(px + 4, py - 1, 3, 1, "#ff6f91"); }
+    else if (st === "bob") { r(px, py + 3, 2, 5, hc); r(px + 8, py + 3, 2, 5, hc); if (!up) r(px + 2, py + 3, 6, 1, hc); }
+    else if (st === "curly") { for (const dx of [-1, 2, 5, 8]) r(px + dx, py - 1, 3, 2, hc); r(px - 1, py + 3, 2, 4, hc); r(px + 9, py + 3, 2, 4, hc); }
+    else if (st === "braid") { if (up) { r(px + 4, py + 3, 2, 10, hc); } else { r(px + 8, py + 3, 2, 3, hc); r(px + 8, py + 6, 2, 3, shade(hc, 0.8)); r(px + 8, py + 9, 2, 3, hc); } }
+    // фасон одежды
+    const tp = look0.top || "tee", sh = look0.shirt;
+    if (type !== "ghost") {
+      if (tp === "hoodie") { r(px + 1, py + 7, 8, 1, shade(sh, 0.75)); r(px + 3, py + 10, 4, 2, shade(sh, 0.85)); if (!up) { r(px + 4, py + 8, 1, 2, "#fff"); r(px + 6, py + 8, 1, 2, "#fff"); } }
+      else if (tp === "dress") { r(px, py + 10, 10, 4, sh); r(px, py + 13, 10, 1, shade(sh, 0.8)); r(px + 1, py + 7, 8, 1, shade(sh, 1.2)); }
+      else if (tp === "stripe") { for (let yy = 8; yy < 13; yy += 2) r(px + 1, py + yy, 8, 1, "rgba(255,255,255,0.7)"); }
+    }
+    // шапки
+    const ht = look0.hat || "none", top0 = type === "animal" ? py - 2 : py;
+    if (ht === "cap") { r(px, py - 1, 10, 3, "#d94f4f"); r(px + 1, py - 2, 8, 1, "#d94f4f"); r(c.facing === "left" ? px - 3 : px + 7, py + 2, 6, 1, "#a83a3a"); }
+    else if (ht === "beret") { r(px + 1, py - 2, 8, 3, "#7a3fbf"); r(px + 4, py - 3, 2, 1, "#7a3fbf"); r(px, py, 10, 1, "#7a3fbf"); }
+    else if (ht === "cat") { r(px, py - 1, 10, 1, "#333"); r(px + 1, py - 4, 3, 3, "#333"); r(px + 6, py - 4, 3, 3, "#333"); r(px + 2, py - 3, 1, 1, "#ffb6c8"); r(px + 7, py - 3, 1, 1, "#ffb6c8"); }
+    else if (ht === "crown") { r(px + 1, py - 2, 8, 3, "#ffd24d"); r(px + 1, py - 4, 2, 2, "#ffd24d"); r(px + 4, py - 5, 2, 3, "#ffd24d"); r(px + 7, py - 4, 2, 2, "#ffd24d"); r(px + 4, py - 1, 2, 1, "#e0507a"); }
+    else if (ht === "bow") { r(px + 5, py - 2, 5, 4, "#ff4d8d"); r(px + 7, py - 1, 1, 2, "#c02060"); }
+    else if (ht === "santa") { r(px, py - 1, 10, 3, "#d93a3a"); r(px + 2, py - 3, 7, 2, "#d93a3a"); r(px + 6, py - 5, 3, 3, "#d93a3a"); r(px + 7, py - 7, 3, 3, "#fff"); r(px, py + 1, 10, 1, "#fff"); }
+    else if (ht === "phones") { r(px, py - 1, 10, 1, "#333"); r(px - 1, py + 2, 2, 5, "#333"); r(px + 9, py + 2, 2, 5, "#333"); r(px - 1, py + 3, 1, 3, "#6fa8ff"); r(px + 10, py + 3, 1, 3, "#6fa8ff"); }
+    // очки
+    const gl = look0.gl || "none";
+    if (!up && !sleeping) {
+      if (gl === "round") { r(px + 1, py + 4, 4, 3, "#222"); r(px + 2, py + 5, 2, 1, "#cfeaff"); r(px + 5, py + 4, 4, 3, "#222"); r(px + 6, py + 5, 2, 1, "#cfeaff"); r(px + 4, py + 5, 2, 1, "#222"); }
+      else if (gl === "sun") { r(px + 1, py + 4, 4, 3, "#111"); r(px + 5, py + 4, 4, 3, "#111"); r(px + 4, py + 4, 2, 1, "#111"); }
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  // ---------- Состояние: убранная мебель и питомец ----------
+  const prevHy = handleMessage;
+  handleMessage = function (msg) {
+    let H = null;
+    if (msg && msg.type === "state" && msg.house) H = msg.house;
+    else if (msg && msg.type === "visit_state" && msg.state && msg.state.house) H = msg.state.house;
+    if (H) {
+      const np = H.pet || null;
+      const chg = JSON.stringify(np) !== JSON.stringify(pet);
+      pet = np ? { kind: np.kind, fed: np.fed } : null;
+      if (chg) { syncPet(); }
+    }
+    prevHy(msg);
   };
 
   window.TLMini = { getGame: () => game, startCook, startScrub, cookStop };
